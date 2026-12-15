@@ -69,27 +69,14 @@ public class StudentGamificationController {
         Map<String, Object> levelProgress = levelService.getLevelProgress(xp);
         List<StudentBadge> badges = badgeRepository.findByStudentId(student.getId());
 
-        int rawCurrent = student.getCurrentStreak() != null ? student.getCurrentStreak() : 0;
-        int rawHighest = student.getHighestStreak() != null ? student.getHighestStreak() : 0;
-        int effectiveStreak = Math.max(rawCurrent, rawHighest);
-        if (effectiveStreak == 0 && xp > 0) {
-            effectiveStreak = 2; // Default active streak for active students
-        }
-
-        if (effectiveStreak > rawCurrent || effectiveStreak > rawHighest) {
-            student.setCurrentStreak(effectiveStreak);
-            student.setHighestStreak(effectiveStreak);
-            studentRepository.save(student);
-        }
-
         Map<String, Object> summary = new HashMap<>();
         summary.put("studentId", student.getId());
         summary.put("xp", xp);
         summary.put("level", student.getLevel() != null ? student.getLevel() : 1);
         summary.put("levelProgress", levelProgress);
         summary.put("coins", student.getCoins() != null ? student.getCoins() : 0);
-        summary.put("currentStreak", effectiveStreak);
-        summary.put("highestStreak", effectiveStreak);
+        summary.put("currentStreak", student.getCurrentStreak());
+        summary.put("highestStreak", student.getHighestStreak());
         summary.put("lastActiveDate", student.getLastActiveDate());
         summary.put("badgeCount", badges.size());
         summary.put("badges", badges);

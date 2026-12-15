@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:18.4
+    environment:
+      POSTGRES_USER: researcher
+      POSTGRES_PASSWORD: ${PGPASSWORD:?Set a disposable study password}
+      POSTGRES_DB: eduquest_research
+    ports:
+      - "127.0.0.1:${PGPORT:-55481}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U researcher -d eduquest_research"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  api:
+    profiles: [app]
+    build:
+      context: ../backend
+      dockerfile: ../research/Dockerfile.api
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/eduquest_research
+      SPRING_DATASOURCE_USERNAME: researcher
+      SPRING_DATASOURCE_PASSWORD: ${PGPASSWORD}
+      APP_JWT_SECRET: ${STUDY_JWT_SECRET:?Set a random signing secret of at least 32 bytes}
+      APP_DEMO_PASSWORD: ${APP_DEMO_PASSWORD:-}
+      APP_DEMO_ADMIN_PASSWORD: ${APP_DEMO_ADMIN_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+  web:
+    profiles: [app]
+    build:
+      context: ..
+      dockerfile: research/Dockerfile.web
+    depends_on: [api]
+    ports: ["127.0.0.1:4173:80"]

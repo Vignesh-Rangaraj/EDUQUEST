@@ -8,6 +8,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
+import jakarta.persistence.EntityManager;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @Service
 public class XpService {
@@ -19,13 +22,19 @@ public class XpService {
     private final CoinService coinService;
     private final StreakService streakService;
 
+    private final EntityManager em;
+    private final JdbcTemplate jdbc;
+
     public XpService(
+            EntityManager em, JdbcTemplate jdbc,
             StudentXpTransactionRepository xpTransactionRepository,
             StudentRepository studentRepository,
             BadgeService badgeService,
             LevelService levelService,
             CoinService coinService,
             StreakService streakService) {
+        this.em = em;
+        this.jdbc = jdbc;
         this.xpTransactionRepository = xpTransactionRepository;
         this.studentRepository = studentRepository;
         this.badgeService = badgeService;
@@ -36,7 +45,24 @@ public class XpService {
 
     @Transactional
     public boolean awardXp(Long studentId, Long activityId, Integer xpReward, String reason) {
-        if (studentId == null || xpReward == null || xpReward <= 0) {
+        if (studentId == null) return false;
+        Student student = lockStudent(studentId);
+        return awardXp(student, activityId, xpReward, reason, LocalDate.now(student.schoolZone()));
+    }
+
+    Student lockStudent(Long studentId) {
+        jdbc.queryForObject("select id from students where id=? for update", Long.class, studentId);
+        Student student = studentRepository.findById(studentId)
+                .orElseThrow(() -> new IllegalArgumentException("Unknown student."));
+        // Refresh even when an HTTP request has already loaded this entity.
+        em.refresh(student);
+        return student;
+    }
+
+    boolean awardXp(Student student, Long activityId, Integer xpReward, String reason, LocalDate day) {
+        Long studentId = student.getId();
+        if (activityId != null) streakService.recordActivity(student, day);
+        if (xpReward == null || xpReward <= 0) {
             return false;
         }
 
@@ -45,10 +71,7 @@ public class XpService {
             return false; // Already awarded!
         }
 
-        Student student = studentRepository.findById(studentId)
-                .orElseThrow(() -> new RuntimeException("Student not found: " + studentId));
-
-        int oldXp = student.getXp() != null ? student.getXp() : 0;
+int oldXp = student.getXp() != null ? student.getXp() : 0;
         int newXp = oldXp + xpReward;
         int newLevel = levelService.calculateLevel(newXp);
 
@@ -73,7 +96,7 @@ public class XpService {
         }
 
         // Record active streak
-        streakService.recordActivity(studentId);
+        // Qualifying learning days are recorded independently of first-time XP.
 
         // Evaluate achievements / badges
         badgeService.evaluateBadges(studentId);
@@ -84,15 +107,9 @@ public class XpService {
     @Transactional
     public boolean awardDailyLoginXp(Long studentId) {
         if (studentId == null) return false;
-        Student student = studentRepository.findById(studentId).orElse(null);
-        if (student == null) return false;
-
-        java.time.LocalDate today = java.time.LocalDate.now();
-        if (student.getLastActiveDate() != null && student.getLastActiveDate().equals(today)) {
-            // Already logged in today
-            return false;
-        }
-
-        return awardXp(studentId, null, 10, "DAILY_LOGIN");
+        Student student = lockStudent(studentId);
+        LocalDate today = LocalDate.now(student.schoolZone());
+        if (jdbc.update("insert into student_login_days(student_id,login_date) values (?,?) on conflict do nothing", studentId, today) == 0) return false;
+        return awardXp(student, null, 10, "DAILY_LOGIN", today);
     }
 }

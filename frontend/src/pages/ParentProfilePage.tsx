@@ -201,7 +201,7 @@ export const ParentProfilePage: React.FC = () => {
                   <Flame className="w-3.5 h-3.5 text-rose-500" />
                   <span>Streak</span>
                 </div>
-                <p className="text-lg font-extrabold text-rose-900 dark:text-rose-100">{childOverview?.streakDays || 2} Days 🔥</p>
+                <p className="text-lg font-extrabold text-rose-900 dark:text-rose-100">{childOverview?.streakDays ?? 0} Days 🔥</p>
               </div>
 
               <div className="bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/50 p-2.5 rounded-xl text-center">
@@ -414,13 +414,13 @@ export const ParentProfilePage: React.FC = () => {
                         <div className="bg-white/80 dark:bg-gray-800/80 p-4 rounded-xl border border-rose-100 dark:border-rose-900/50">
                           <span className="text-xs font-semibold text-gray-500">Active Streak</span>
                           <p className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-0.5">
-                            {childOverview?.streakDays || 2} Days 🔥
+                            {childOverview?.streakDays ?? 0} Days 🔥
                           </p>
                         </div>
                         <div className="bg-white/80 dark:bg-gray-800/80 p-4 rounded-xl border border-rose-100 dark:border-rose-900/50">
                           <span className="text-xs font-semibold text-gray-500">Highest Record</span>
                           <p className="text-2xl font-extrabold text-orange-600 dark:text-orange-400 mt-0.5">
-                            {Math.max(childOverview?.streakDays || 2, 5)} Days 🏆
+                            {childOverview?.streakDays ?? 0} Days 🏆
                           </p>
                         </div>
                       </div>

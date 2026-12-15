@@ -104,7 +104,16 @@ public class Student {
     public Integer getCoins() { return coins != null ? coins : 0; }
     public void setCoins(Integer coins) { this.coins = coins; }
 
-    public Integer getCurrentStreak() { return currentStreak != null ? currentStreak : 0; }
+    public java.time.ZoneId schoolZone() {
+        School school = classroom == null ? null : classroom.getSchool();
+        String zone = school == null ? null : school.getTimeZone();
+        return java.time.ZoneId.of(zone == null || zone.isBlank() ? "Asia/Kolkata" : zone);
+    }
+
+    public Integer getCurrentStreak() {
+        if (lastActiveDate == null || lastActiveDate.isBefore(java.time.LocalDate.now(schoolZone()).minusDays(1))) return 0;
+        return currentStreak != null ? currentStreak : 0;
+    }
     public void setCurrentStreak(Integer currentStreak) { this.currentStreak = currentStreak; }
 
     public Integer getHighestStreak() { return highestStreak != null ? highestStreak : 0; }

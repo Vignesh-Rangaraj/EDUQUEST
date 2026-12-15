@@ -43,7 +43,7 @@ public class AdminUserCreationTest {
         CreateUserRequest request = CreateUserRequest.builder()
                 .fullName("Nathan Kumar")
                 .username("@student_nathan_new")
-                .password("password123")
+                .password(java.util.UUID.randomUUID().toString())
                 .classroomId(classroom.getId())
                 .parentId(parent.getId())
                 .build();
@@ -64,7 +64,7 @@ public class AdminUserCreationTest {
         CreateUserRequest request = CreateUserRequest.builder()
                 .fullName("New Teacher")
                 .username("teacher_new_test")
-                .password("password123")
+                .password(java.util.UUID.randomUUID().toString())
                 .classroomId(classroom.getId())
                 .build();
 
@@ -80,7 +80,7 @@ public class AdminUserCreationTest {
         CreateUserRequest request = CreateUserRequest.builder()
                 .fullName("New Parent")
                 .username("parent_new_test")
-                .password("password123")
+                .password(java.util.UUID.randomUUID().toString())
                 .build();
 
         ParentDto created = adminService.createParent(request);
@@ -95,7 +95,7 @@ public class AdminUserCreationTest {
         CreateUserRequest request = CreateUserRequest.builder()
                 .fullName("Duplicate Test")
                 .username("student_6a_1") // Existing user seeded by DataInitializer
-                .password("password123")
+                .password(java.util.UUID.randomUUID().toString())
                 .build();
 
         Exception exception = assertThrows(IllegalArgumentException.class, () -> {

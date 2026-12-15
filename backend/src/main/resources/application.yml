@@ -9,16 +9,21 @@ spring:
   datasource:
     url: jdbc:postgresql://127.0.0.1:5432/eduquest_v2
     username: postgres
-    password: postgres
+    password: ${SPRING_DATASOURCE_PASSWORD}
     driver-class-name: org.postgresql.Driver
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/reward-integrity.sql
   jpa:
+    defer-datasource-initialization: true
     hibernate:
       ddl-auto: update
     show-sql: false
 
 app:
   jwt:
-    secret: EduQuestV2SuperSecretKeyForJWTAuthTokenGenerationAndSigning9876543210
+    secret: ${APP_JWT_SECRET}
     expiration-ms: 86400000 # 24 hours
   xp:
     lesson-completion: 10

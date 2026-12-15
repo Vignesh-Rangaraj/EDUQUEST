@@ -23,6 +23,12 @@ public class School {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    @Column(name = "time_zone")
+    private String timeZone;
+
+    public String getTimeZone() { return timeZone; }
+    public void setTimeZone(String timeZone) { this.timeZone = timeZone; }
+
     public School() {}
 
     public School(Long id, String name, String code, LocalDateTime createdAt, LocalDateTime updatedAt) {

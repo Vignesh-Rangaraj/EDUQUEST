@@ -73,7 +73,8 @@ class SyncService {
   }
 
   private backoff(retryCount: number): number {
-    return Math.min(1000 * (2 ** Math.max(0, retryCount - 1)), MAX_RETRY_DELAY_MS);
+    const cap = Math.min(1000 * (2 ** Math.max(0, retryCount - 1)), MAX_RETRY_DELAY_MS);
+    return Math.round(cap * (0.5 + Math.random() * 0.5));
   }
 
   private async scheduleRetry(): Promise<void> {
@@ -104,6 +105,7 @@ class SyncService {
   public async processQueue(): Promise<void> {
     if (this.isProcessing || networkService.isOffline()) return;
     this.isProcessing = true;
+    let activeBatch: LocalSyncQueueItem[] = [];
     try {
       const now = Date.now();
       const candidates = await db.syncQueue
@@ -113,11 +115,12 @@ class SyncService {
 
       // One authenticated sync request may contain only the student's own queue records.
       const studentId = Number(this.parsePayload(due[0]).studentId);
-      const batch = due.filter((item) => Number(this.parsePayload(item).studentId) === studentId).slice(0, BATCH_SIZE);
       if (!Number.isFinite(studentId) || studentId <= 0) {
-        await this.markFailed(batch, 'Queue item has no valid student owner.');
+        await db.syncQueue.update(due[0].id, { status: 'REJECTED', lastError: 'Invalid student owner.' });
         return;
       }
+      const batch = due.filter((item) => Number(this.parsePayload(item).studentId) === studentId).slice(0, BATCH_SIZE);
+      activeBatch = batch;
 
       for (const item of batch) await db.syncQueue.update(item.id, { status: 'PROCESSING' });
       this.notifyListeners();
@@ -137,36 +140,38 @@ class SyncService {
 
       const response = await syncApiService.sendSyncRequest({ studentId, items });
       const succeeded = new Set(response?.syncedItems || []);
-      const failedError = (response?.errors || []).join('; ') || 'The server did not confirm this queue item.';
-      const failedBatch: LocalSyncQueueItem[] = [];
-
+      const results = new Map(response.results?.map(result => [result.id, result]));
       for (const item of batch) {
-        if (succeeded.has(item.id)) {
-          const payload = this.parsePayload(item);
-          await db.syncQueue.delete(item.id);
-          if (item.actionType !== 'EARN_XP' && payload.studentId && payload.activityId) {
-            await offlineProgressRepository.markProgressSynced(`${payload.studentId}-${payload.activityId}`);
+        const result = results.get(item.id);
+        if (!succeeded.has(item.id)) {
+          const message = result?.message || 'Server did not acknowledge this action.';
+          if (result?.status === 'REJECTED') {
+            await db.syncQueue.update(item.id, { status: 'REJECTED', lastError: message });
+          } else {
+            await this.markFailed([item], message);
           }
-          if (item.actionType === 'EARN_XP' && payload.xpTransactionId) {
-            const xpTransaction = await db.xpTransactions.get(payload.xpTransactionId);
-            if (xpTransaction && !xpTransaction.synced) {
-              await db.transaction('rw', db.xpTransactions, db.students, async () => {
-                await db.xpTransactions.update(payload.xpTransactionId, { synced: true });
-                await offlineStudentRepository.addXpToCachedProfile(xpTransaction.studentId, xpTransaction.xp);
-              });
+          continue;
+        }
+        const payload = this.parsePayload(item);
+        await db.transaction('rw', [db.syncQueue, db.progress, db.xpTransactions, db.students], async () => {
+          if (item.actionType !== 'EARN_XP') {
+            const progress = await db.progress.get(`${payload.studentId}-${payload.activityId}`);
+            if (progress && progress.version === payload.version) await offlineProgressRepository.markProgressSynced(progress.id);
+          }
+          if (payload.xpTransactionId) {
+            const xp = await db.xpTransactions.get(payload.xpTransactionId);
+            if (xp && !xp.synced) {
+              await db.xpTransactions.update(xp.id, { synced: true });
+              await offlineStudentRepository.addXpToCachedProfile(xp.studentId, xp.xp);
             }
           }
-        } else {
-          failedBatch.push({ ...item, status: 'PROCESSING', lastError: failedError });
-        }
+          await db.syncQueue.delete(item.id);
+        });
       }
-
-      if (failedBatch.length) await this.markFailed(failedBatch, failedError);
       if (succeeded.size > 0) await db.settings.put({ key: 'last_sync_time', value: new Date().toISOString() });
     } catch (error) {
       console.error('Error during auto-sync:', error);
-      const processing = await db.syncQueue.where('status').equals('PROCESSING').toArray();
-      await this.markFailed(processing, error instanceof Error ? error.message : 'Synchronization failed.');
+      await this.markFailed(activeBatch, error instanceof Error ? error.message : 'Synchronization failed.');
     } finally {
       this.isProcessing = false;
       this.notifyListeners();

@@ -4,7 +4,8 @@ import com.eduquest.domain.Student;
 import com.eduquest.domain.StudentXpTransaction;
 import com.eduquest.repository.StudentRepository;
 import com.eduquest.repository.StudentXpTransactionRepository;
-import org.springframework.context.annotation.Lazy;
+import org.springframework.jdbc.core.JdbcTemplate;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,11 +20,15 @@ public class StreakService {
     private final LevelService levelService;
     private final CoinService coinService;
 
+    private final JdbcTemplate jdbc;
+
     public StreakService(
+            JdbcTemplate jdbc,
             StudentRepository studentRepository,
             StudentXpTransactionRepository xpTransactionRepository,
             LevelService levelService,
             CoinService coinService) {
+        this.jdbc = jdbc;
         this.studentRepository = studentRepository;
         this.xpTransactionRepository = xpTransactionRepository;
         this.levelService = levelService;
@@ -31,44 +36,21 @@ public class StreakService {
     }
 
     @Transactional
-    public void recordActivity(Long studentId) {
-        if (studentId == null) return;
-        Student student = studentRepository.findById(studentId).orElse(null);
-        if (student == null) return;
+    public void recordActivity(Student student, LocalDate day) {
+        int inserted = jdbc.update("insert into student_active_days(student_id, activity_date) values (?, ?) on conflict do nothing", student.getId(), day);
+        if (inserted == 0) return;
+        List<LocalDate> days = jdbc.query("select activity_date from student_active_days where student_id=? order by activity_date",
+                (rs, n) -> rs.getObject(1, LocalDate.class), student.getId());
+        StreakRuns runs = StreakRuns.fromDays(days);
+        student.setLastActiveDate(days.get(days.size() - 1));
+        student.setCurrentStreak(runs.latest());
+        student.setHighestStreak(Math.max(student.getHighestStreak(), runs.longest()));
+        if (runs.longest() >= 7) awardMilestone(student, 100, "7_DAY_STREAK_BONUS");
+        if (runs.longest() >= 30) awardMilestone(student, 500, "30_DAY_STREAK_BONUS");
+    }
 
-        LocalDate today = LocalDate.now();
-        LocalDate lastActive = student.getLastActiveDate();
-
-        if (lastActive == null) {
-            student.setCurrentStreak(1);
-            student.setHighestStreak(1);
-            student.setLastActiveDate(today);
-            studentRepository.save(student);
-        } else if (lastActive.equals(today.minusDays(1))) {
-            int newStreak = (student.getCurrentStreak() != null ? student.getCurrentStreak() : 0) + 1;
-            student.setCurrentStreak(newStreak);
-            int highest = student.getHighestStreak() != null ? student.getHighestStreak() : 0;
-            if (newStreak > highest) {
-                student.setHighestStreak(newStreak);
-            }
-            student.setLastActiveDate(today);
-            studentRepository.save(student);
-
-            // Award streak milestone bonuses
-            if (newStreak == 7) {
-                awardBonusXp(student, 100, "7_DAY_STREAK_BONUS");
-            } else if (newStreak == 30) {
-                awardBonusXp(student, 500, "30_DAY_STREAK_BONUS");
-            }
-        } else if (!lastActive.equals(today)) {
-            int highest = student.getHighestStreak() != null ? student.getHighestStreak() : 1;
-            int curr = student.getCurrentStreak() != null ? student.getCurrentStreak() : 1;
-            int effective = Math.max(curr, highest);
-            student.setCurrentStreak(effective);
-            student.setHighestStreak(effective);
-            student.setLastActiveDate(today);
-            studentRepository.save(student);
-        }
+    private void awardMilestone(Student student, int xp, String reason) {
+        if (!xpTransactionRepository.existsByStudentIdAndReason(student.getId(), reason)) awardBonusXp(student, xp, reason);
     }
 
     private void awardBonusXp(Student student, int bonusXp, String reason) {

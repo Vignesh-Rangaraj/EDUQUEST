@@ -17,7 +17,6 @@ interface RoleCardConfig {
   badgeBg: string;
   badgeText: string;
   defaultUser: string;
-  defaultPass: string;
 }
 
 const ROLE_CARDS: RoleCardConfig[] = [
@@ -31,7 +30,6 @@ const ROLE_CARDS: RoleCardConfig[] = [
     badgeBg: 'bg-sky-100 text-sky-800 dark:bg-sky-900/60 dark:text-sky-300',
     badgeText: 'Student Portal',
     defaultUser: 'student_6a_1',
-    defaultPass: 'password123'
   },
   {
     id: 'TEACHER',
@@ -43,7 +41,6 @@ const ROLE_CARDS: RoleCardConfig[] = [
     badgeBg: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300',
     badgeText: 'Teacher Portal',
     defaultUser: 'teacher_6a',
-    defaultPass: 'password123'
   },
   {
     id: 'PARENT',
@@ -55,7 +52,6 @@ const ROLE_CARDS: RoleCardConfig[] = [
     badgeBg: 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300',
     badgeText: 'Parent Portal',
     defaultUser: 'parent_6a_1',
-    defaultPass: 'password123'
   },
   {
     id: 'SUPER_ADMIN',
@@ -67,7 +63,6 @@ const ROLE_CARDS: RoleCardConfig[] = [
     badgeBg: 'bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-300',
     badgeText: 'SuperAdmin Console',
     defaultUser: 'admin',
-    defaultPass: 'admin123'
   }
 ];
 
@@ -84,7 +79,7 @@ export const LoginPage: React.FC = () => {
   const handleSelectRole = (card: RoleCardConfig) => {
     setSelectedRole(card.id);
     setUsername(card.defaultUser);
-    setPassword(card.defaultPass);
+    setPassword('');
     setError(null);
   };
 

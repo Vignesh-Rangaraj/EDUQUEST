@@ -24,6 +24,16 @@ public class DataInitializer implements CommandLineRunner {
     @Value("${app.curriculum.cleanup-legacy:false}")
     private boolean cleanupLegacyCurriculum;
 
+    @Value("${app.demo.password:}")
+    private String demoPassword;
+
+    @Value("${app.demo.admin-password:}")
+    private String adminPassword;
+
+    private String seedPassword(String configured) {
+        return configured.isBlank() ? java.util.UUID.randomUUID().toString() : configured;
+    }
+
     private static final List<String> DEMO_MODULE_TITLES = Arrays.asList(
             "Fractions & Decimals",
             "Algebra Foundations",
@@ -116,16 +126,16 @@ public class DataInitializer implements CommandLineRunner {
             // 3. Create Super Admin
             userAccountRepository.save(UserAccount.builder()
                     .username("admin")
-                    .password(passwordEncoder.encode("admin123"))
+                    .password(passwordEncoder.encode(seedPassword(adminPassword)))
                     .fullName("System Administrator")
                     .role(Role.SUPER_ADMIN)
                     .build());
 
             // 4. Create Teachers
-            Teacher t6 = createTeacherAccount("teacher_6a", "password123", "Anita Sharma", class6a);
-            Teacher t7 = createTeacherAccount("teacher_7a", "password123", "Karthikeyan R", class7a);
-            Teacher t8 = createTeacherAccount("teacher_8a", "password123", "Senthil Kumar", class8a);
-            Teacher t9 = createTeacherAccount("teacher_9a", "password123", "Priya Ramesh", class9a);
+            Teacher t6 = createTeacherAccount("teacher_6a", seedPassword(demoPassword), "Anita Sharma", class6a);
+            Teacher t7 = createTeacherAccount("teacher_7a", seedPassword(demoPassword), "Karthikeyan R", class7a);
+            Teacher t8 = createTeacherAccount("teacher_8a", seedPassword(demoPassword), "Senthil Kumar", class8a);
+            Teacher t9 = createTeacherAccount("teacher_9a", seedPassword(demoPassword), "Priya Ramesh", class9a);
 
             // 5. Seed Students & Parents
             String[][] class6aData = {
@@ -417,7 +427,7 @@ public class DataInitializer implements CommandLineRunner {
 
             UserAccount pUser = userAccountRepository.save(UserAccount.builder()
                     .username(parentUsername)
-                    .password(passwordEncoder.encode("password123"))
+                    .password(passwordEncoder.encode(seedPassword(demoPassword)))
                     .fullName(parentName)
                     .role(Role.PARENT)
                     .build());
@@ -428,7 +438,7 @@ public class DataInitializer implements CommandLineRunner {
 
             UserAccount sUser = userAccountRepository.save(UserAccount.builder()
                     .username(studentUsername)
-                    .password(passwordEncoder.encode("password123"))
+                    .password(passwordEncoder.encode(seedPassword(demoPassword)))
                     .fullName(studentName)
                     .role(Role.STUDENT)
                     .build());

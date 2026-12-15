@@ -104,7 +104,7 @@ export interface LocalSyncQueueItem {
   actionType: string;
   payload: string;
   createdAt: string;
-  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'REJECTED';
   retryCount: number;
   nextAttemptAt?: string;
   lastError?: string;

@@ -5,6 +5,10 @@ import java.util.List;
 
 public class SyncResponse {
 
+    public record ItemResult(String id, String status, String message) {}
+    private final List<ItemResult> results = new ArrayList<>();
+    public List<ItemResult> getResults() { return results; }
+
     private boolean success;
     private List<String> syncedItems = new ArrayList<>();
     private List<String> failedItems = new ArrayList<>();

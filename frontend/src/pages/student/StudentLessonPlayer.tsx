@@ -80,6 +80,7 @@ export const StudentLessonPlayer: React.FC = () => {
       setIsCompleted(true);
       setEarnedXpMsg(`🎉 Lesson Completed! Earned +${result.xpEarned} XP!`);
     } catch (err) {
+      setEarnedXpMsg('This device could not save your completion. Free storage or reconnect and retry.');
       console.error('Failed to mark lesson completed', err);
     } finally {
       setCompleting(false);

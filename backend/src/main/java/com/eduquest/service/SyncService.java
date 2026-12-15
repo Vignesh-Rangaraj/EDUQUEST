@@ -1,152 +1,168 @@
 package com.eduquest.service;
 
 import com.eduquest.domain.*;
-import com.eduquest.dto.SyncItemDto;
-import com.eduquest.dto.SyncRequestDto;
-import com.eduquest.dto.SyncResponse;
-import com.eduquest.repository.ActivityRepository;
-import com.eduquest.repository.SyncQueueRepository;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.eduquest.dto.*;
+import com.eduquest.repository.*;
+import com.fasterxml.jackson.databind.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.*;
+import java.time.format.DateTimeParseException;
+import java.util.*;
 
 @Service
 public class SyncService {
+    private static final Logger log = LoggerFactory.getLogger(SyncService.class);
+    private final TransactionTemplate transaction;
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    private final StudentProgressService progress;
+    private final StudentProgressRepository progressRows;
+    private final ActivityRepository activities;
+    private final ModuleRepository modules;
+    private final XpService xp;
+    private final StudentModuleProgressService moduleProgress;
+    private final ActivityCompletionService completion;
 
-    private final SyncQueueRepository syncQueueRepository;
-    private final StudentProgressService progressService;
-    private final ActivityRepository activityRepository;
-    private final XpService xpService;
-    private final StudentModuleProgressService moduleProgressService;
-    private final ActivityCompletionService completionService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
-    public SyncService(
-            SyncQueueRepository syncQueueRepository,
-            StudentProgressService progressService,
-            ActivityRepository activityRepository,
-            XpService xpService,
-            StudentModuleProgressService moduleProgressService,
-            ActivityCompletionService completionService) {
-        this.syncQueueRepository = syncQueueRepository;
-        this.progressService = progressService;
-        this.activityRepository = activityRepository;
-        this.xpService = xpService;
-        this.moduleProgressService = moduleProgressService;
-        this.completionService = completionService;
+    public SyncService(PlatformTransactionManager manager, JdbcTemplate jdbc, ObjectMapper mapper,
+                       StudentProgressService progress, StudentProgressRepository progressRows,
+                       ActivityRepository activities, ModuleRepository modules, XpService xp,
+                       StudentModuleProgressService moduleProgress, ActivityCompletionService completion) {
+        this.transaction = new TransactionTemplate(manager);
+        this.jdbc = jdbc;
+        this.json = mapper.copy().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
+        this.progress = progress;
+        this.progressRows = progressRows;
+        this.activities = activities;
+        this.modules = modules;
+        this.xp = xp;
+        this.moduleProgress = moduleProgress;
+        this.completion = completion;
     }
 
-    @Transactional
     public SyncResponse processSync(SyncRequestDto request) {
-        List<String> syncedItems = new ArrayList<>();
-        List<String> failedItems = new ArrayList<>();
-        List<String> errors = new ArrayList<>();
-
-        if (request.getItems() == null || request.getItems().isEmpty()) {
-            return new SyncResponse(true, syncedItems, failedItems, errors);
-        }
-
-        for (SyncItemDto item : request.getItems()) {
-            String clientItemId = item.getId();
-
-            // Idempotency check: Client queue item ID deduplication
-            if (clientItemId != null && !clientItemId.trim().isEmpty()) {
-                Optional<SyncQueue> existingEntry = syncQueueRepository.findFirstByClientQueueItemId(clientItemId);
-                if (existingEntry.isPresent() && existingEntry.get().getStatus() == SyncStatus.COMPLETED) {
-                    syncedItems.add(clientItemId);
-                    continue;
-                }
-            }
-
-            SyncQueue queueEntry = SyncQueue.builder()
-                    .clientQueueItemId(clientItemId)
-                    .studentId(request.getStudentId() != null ? request.getStudentId() : item.getStudentId())
-                    .actionType(item.getActionType())
-                    .payloadJson(item.getPayload() != null ? item.getPayload() : "{}")
-                    .status(SyncStatus.PROCESSING)
-                    .build();
-            syncQueueRepository.save(queueEntry);
-
+        SyncResponse response = new SyncResponse();
+        for (SyncItemDto item : request.getItems() == null ? List.<SyncItemDto>of() : request.getItems()) {
+            String id = item == null ? null : item.getId();
             try {
-                if ("COMPLETE_ACTIVITY".equalsIgnoreCase(item.getActionType()) || "UPDATE_PROGRESS".equalsIgnoreCase(item.getActionType())) {
-                    Long studentId = request.getStudentId() != null ? request.getStudentId() : item.getStudentId();
-                    Long activityId = item.getActivityId();
-                    Integer score = item.getScore();
-                    String completedAtStr = item.getCompletedAt();
-
-                    // Parse JSON payload if fields missing at top level
-                    if ((activityId == null || score == null || studentId == null) && item.getPayload() != null) {
-                        try {
-                            JsonNode json = objectMapper.readTree(item.getPayload());
-                            if (studentId == null && json.has("studentId")) studentId = json.get("studentId").asLong();
-                            if (activityId == null && json.has("activityId")) activityId = json.get("activityId").asLong();
-                            if (score == null && json.has("score")) score = json.get("score").asInt();
-                            if (completedAtStr == null && json.has("completedAt")) completedAtStr = json.get("completedAt").asText();
-                        } catch (Exception ignored) {}
-                    }
-
-                    if (score == null) score = 100;
-                    LocalDateTime completedAt = parseDateTime(completedAtStr);
-
-                    if (studentId == null || activityId == null) throw new IllegalArgumentException("Student and activity are required.");
-                    Activity activity = activityRepository.findById(activityId).orElse(null);
-                    if (activity == null) throw new IllegalArgumentException("Activity not found: " + activityId);
-                    boolean isCompleted = completionService.isActivityCompleted(activity, score, true);
-                    progressService.saveProgress(studentId, activityId, score, isCompleted, completedAt);
-
-                    if (isCompleted) {
-                        int xpReward = activity.getXpReward() != null ? activity.getXpReward() : 10;
-                        xpService.awardXp(studentId, activityId, xpReward, "ACTIVITY_COMPLETION");
-                        if (activity.getModuleId() != null) moduleProgressService.updateModuleProgress(studentId, activity.getModuleId());
-                    }
-                } else if ("EARN_XP".equalsIgnoreCase(item.getActionType())) {
-                    Long studentId = request.getStudentId() != null ? request.getStudentId() : item.getStudentId();
-                    Long activityId = item.getActivityId();
-                    if (activityId == null && item.getPayload() != null) {
-                        try { activityId = objectMapper.readTree(item.getPayload()).path("activityId").asLong(); }
-                        catch (Exception ignored) { }
-                    }
-                    if (studentId == null || activityId == null) throw new IllegalArgumentException("Student and activity are required for XP sync.");
-                    Activity activity = activityRepository.findById(activityId).orElse(null);
-                    if (activity == null) throw new IllegalArgumentException("Activity not found: " + activityId);
-                    int xpReward = activity.getXpReward() != null ? activity.getXpReward() : 10;
-                    xpService.awardXp(studentId, activityId, xpReward, "OFFLINE_ACTIVITY_COMPLETION");
-                } else {
-                    throw new IllegalArgumentException("Unsupported sync action: " + item.getActionType());
-                }
-
-                queueEntry.setStatus(SyncStatus.COMPLETED);
-                queueEntry.setProcessedAt(LocalDateTime.now());
-                syncQueueRepository.save(queueEntry);
-
-                syncedItems.add(clientItemId != null ? clientItemId : String.valueOf(queueEntry.getId()));
-            } catch (Exception e) {
-                queueEntry.setStatus(SyncStatus.FAILED);
-                queueEntry.setProcessedAt(LocalDateTime.now());
-                syncQueueRepository.save(queueEntry);
-
-                failedItems.add(clientItemId != null ? clientItemId : String.valueOf(queueEntry.getId()));
-                errors.add("Failed item " + clientItemId + ": " + e.getMessage());
+                String status = transaction.execute(tx -> apply(request.getStudentId(), item));
+                response.getSyncedItems().add(id);
+                response.getResults().add(new SyncResponse.ItemResult(id, status, null));
+            } catch (RuntimeException ex) {
+                boolean rejected = ex instanceof IllegalArgumentException;
+                String message = rejected || ex instanceof WaitingForCompletion ? ex.getMessage() : "Temporary processing failure.";
+                if (!rejected && !(ex instanceof WaitingForCompletion)) log.warn("Sync transaction rolled back", ex);
+                response.getFailedItems().add(id);
+                response.getErrors().add(message);
+                response.getResults().add(new SyncResponse.ItemResult(id, rejected ? "REJECTED" : "RETRY", message));
             }
         }
-
-        boolean overallSuccess = failedItems.isEmpty();
-        return new SyncResponse(overallSuccess, syncedItems, failedItems, errors);
+        response.setSuccess(response.getFailedItems().isEmpty());
+        return response;
     }
 
-    private LocalDateTime parseDateTime(String str) {
-        if (str == null || str.trim().isEmpty()) return LocalDateTime.now();
-        try {
-            return LocalDateTime.parse(str, DateTimeFormatter.ISO_DATE_TIME);
-        } catch (Exception e) {
-            return LocalDateTime.now();
+    private String apply(Long owner, SyncItemDto item) {
+        if (owner == null || item == null || item.getId() == null || item.getId().isBlank() || item.getId().length() > 255)
+            throw new IllegalArgumentException("Student and action ID required.");
+        JsonNode payload = parsePayload(item.getPayload());
+        if (payload.has("studentId") && payload.path("studentId").asLong(-1) != owner)
+            throw new IllegalArgumentException("Inconsistent student.");
+        String type = Objects.toString(item.getActionType(), "").toUpperCase(Locale.ROOT);
+        if (!Set.of("COMPLETE_ACTIVITY", "UPDATE_PROGRESS", "EARN_XP").contains(type))
+            throw new IllegalArgumentException("Unknown action type.");
+        Long activityId = item.getActivityId() == null ? payload.path("activityId").asLong(-1) : item.getActivityId();
+        if (activityId <= 0 || (payload.has("activityId") && payload.get("activityId").asLong(-1) != activityId))
+            throw new IllegalArgumentException("Inconsistent activity.");
+        Integer score = item.getScore();
+        if (score == null && payload.has("score")) score = payload.get("score").asInt(-1);
+        if (score != null && (score < 0 || score > 100 || (payload.has("score") && payload.get("score").asInt(-1) != score)))
+            throw new IllegalArgumentException("Invalid score.");
+        String dateText = item.getCompletedAt() == null ? payload.path("completedAt").asText(null) : item.getCompletedAt();
+        Instant event = null;
+        if (dateText != null) {
+            try {
+                event = Instant.parse(dateText);
+                if (payload.has("completedAt") && !event.equals(Instant.parse(payload.get("completedAt").asText())))
+                    throw new IllegalArgumentException("Inconsistent event time.");
+            } catch (DateTimeParseException ex) { throw new IllegalArgumentException("Event time requires an offset."); }
         }
+        if (event != null && event.isAfter(Instant.now().plusSeconds(300))) throw new IllegalArgumentException("Event time exceeds clock tolerance.");
+        boolean earn = type.equals("EARN_XP");
+        if (!earn && event == null) throw new IllegalArgumentException("Missing event time.");
+        String hash = hash(Arrays.asList(type, activityId, score, event == null ? null : event.toString(), json.convertValue(payload, Map.class)));
+        int inserted = jdbc.update("""
+                insert into sync_queue(student_id, client_queue_item_id, action_type, payload_json, payload_hash, status, created_at)
+                values(?,?,?,?,?,'PROCESSING',current_timestamp)
+                on conflict (student_id,client_queue_item_id) where payload_hash is not null do nothing
+                """, owner,item.getId(),type,payload.toString(),hash);
+        if (inserted == 0) {
+            String prior = jdbc.queryForObject("select payload_hash from sync_queue where student_id=? and client_queue_item_id=? and payload_hash is not null", String.class, owner,item.getId());
+            if (!hash.equals(prior)) throw new IllegalArgumentException("Action ID already used for different content.");
+            return "REPLAY";
+        }
+        List<Map<String,Object>> legacy = jdbc.queryForList("select action_type,payload_json from sync_queue where student_id=? and client_queue_item_id=? and status='COMPLETED' and payload_hash is null", owner,item.getId());
+        if (!legacy.isEmpty()) {
+            for (var row : legacy) {
+                if (!type.equalsIgnoreCase((String)row.get("action_type")) || payload.isEmpty() || !payload.equals(parsePayload((String)row.get("payload_json"))))
+                    throw new IllegalArgumentException("Historical action cannot be matched to this payload.");
+            }
+        } else {
+            Student student = xp.lockStudent(owner);
+            Activity a = activities.findById(activityId).orElseThrow(() -> new IllegalArgumentException("Unknown activity."));
+            Long classroom = student.getClassroom() == null ? null : student.getClassroom().getId();
+            if (a.getStatus() != ActivityStatus.PUBLISHED || !a.getVisibleToStudents() ||
+                    (a.getAssignedClassroomId() != null && !a.getAssignedClassroomId().equals(classroom)))
+                throw new IllegalArgumentException("Activity unavailable to student.");
+            if (a.getModuleId() != null) {
+                var module = modules.findById(a.getModuleId()).orElseThrow(() -> new IllegalArgumentException("Unknown module."));
+                if (module.getStatus() != ActivityStatus.PUBLISHED || (module.getClassroomId() != null && !module.getClassroomId().equals(classroom)))
+                    throw new IllegalArgumentException("Module unavailable to student.");
+            }
+            if (earn) {
+                // Older clients queue a separate provisional XP acknowledgement.
+                // The completion transaction owns the actual award.
+                if (progressRows.findByStudentIdAndActivityId(owner,activityId).filter(StudentProgress::isCompleted).isEmpty())
+                    throw new WaitingForCompletion();
+            } else {
+                if (score == null && a.getActivityType() != ActivityType.LESSON) throw new IllegalArgumentException("Score required.");
+                boolean done = completion.isActivityCompleted(a, score, payload.path("completed").asBoolean(type.equals("COMPLETE_ACTIVITY")));
+                ZonedDateTime local = event.atZone(student.schoolZone());
+                progress.saveProgress(owner,activityId,score,done,local.toLocalDateTime());
+                if (done) {
+                    xp.awardXp(student,activityId,a.getXpReward() == null ? 10 : a.getXpReward(),"ACTIVITY_COMPLETION",local.toLocalDate());
+                    if (a.getModuleId() != null) moduleProgress.updateModuleProgress(owner,a.getModuleId());
+                }
+            }
+        }
+        jdbc.update("update sync_queue set status='COMPLETED',processed_at=current_timestamp where student_id=? and client_queue_item_id=? and payload_hash is not null",owner,item.getId());
+        return legacy.isEmpty() ? "APPLIED" : "REPLAY";
+    }
+
+    private JsonNode parsePayload(String text) {
+        try {
+            JsonNode node = json.readTree(text == null ? "{}" : text);
+            if (node != null && node.isObject()) return node;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { }
+        throw new IllegalArgumentException("Invalid action payload.");
+    }
+
+    private String hash(Object fields) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(json.writeValueAsBytes(fields)));
+        } catch (NoSuchAlgorithmException | com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException("Cannot fingerprint action", ex);
+        }
+    }
+
+    private static class WaitingForCompletion extends RuntimeException {
+        WaitingForCompletion() { super("Waiting for the associated completion."); }
     }
 }

@@ -19,6 +19,7 @@ export interface SyncBatchResponse {
   success: boolean;
   syncedItems: string[];
   failedItems: string[];
+  results?: { id: string; status: 'APPLIED' | 'REPLAY' | 'REJECTED' | 'RETRY'; message?: string }[];
   errors: string[];
 }
 

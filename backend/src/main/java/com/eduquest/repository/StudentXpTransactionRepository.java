@@ -15,6 +15,8 @@ public interface StudentXpTransactionRepository extends JpaRepository<StudentXpT
 
     Optional<StudentXpTransaction> findByStudentIdAndActivityId(Long studentId, Long activityId);
 
+    boolean existsByStudentIdAndReason(Long studentId, String reason);
+
     @Modifying
     void deleteByActivityId(Long activityId);
 }

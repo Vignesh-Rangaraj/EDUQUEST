@@ -16,6 +16,7 @@ export interface ActivityProgressResult {
   version: number;
 }
 
+let persistenceRequested = false;
 const queueRecord = (id: string, actionType: string, payload: unknown): LocalSyncQueueItem => ({
   id,
   actionType,
@@ -28,6 +29,10 @@ const queueRecord = (id: string, actionType: string, payload: unknown): LocalSyn
 
 export const offlineLearningService = {
   async recordActivityProgress(input: ActivityProgressInput): Promise<ActivityProgressResult> {
+    if (!persistenceRequested && navigator.storage?.persist) {
+      persistenceRequested = true;
+      void navigator.storage.persist().catch(() => false);
+    }
     const { studentId, activityId } = input;
     const progressId = `${studentId}-${activityId}`;
     let result!: ActivityProgressResult;
@@ -46,8 +51,6 @@ export const offlineLearningService = {
         if (xpEarned > 0) {
           const transaction: LocalXpTransaction = { id: xpId, studentId, activityId, xp: xpEarned, synced: false, createdAt: completedAt };
           await db.xpTransactions.add(transaction);
-          const xpQueueId = `xp-sync-${studentId}-${activityId}`;
-          await db.syncQueue.put(queueRecord(xpQueueId, 'EARN_XP', { studentId, activityId, xp: xpEarned, xpTransactionId: xpId }));
         }
       }
 
@@ -66,7 +69,7 @@ export const offlineLearningService = {
       };
       await db.progress.put(progress);
 
-      const progressQueueId = `progress-sync-${studentId}-${activityId}-v${version}`;
+      const progressQueueId = crypto.randomUUID();
       await db.syncQueue.put(queueRecord(progressQueueId, input.actionType, {
         studentId, activityId, score: input.score, completed, completedAt, version, xpTransactionId: xpEarned ? xpId : undefined
       }));

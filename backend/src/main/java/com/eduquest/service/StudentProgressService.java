@@ -120,13 +120,6 @@ public class StudentProgressService {
             }
         }
 
-        int rawCurrent = student.getCurrentStreak() != null ? student.getCurrentStreak() : 0;
-        int rawHighest = student.getHighestStreak() != null ? student.getHighestStreak() : 0;
-        int effectiveStreak = Math.max(rawCurrent, rawHighest);
-        if (effectiveStreak == 0 && totalXp > 0) {
-            effectiveStreak = 2;
-        }
-
         List<StudentProgress> allProgress = progressRepository.findByStudentId(studentId);
         int completedLessons = (int) allProgress.stream()
                 .filter(p -> p.isCompleted() && p.getActivity() != null && p.getActivity().getActivityType() == ActivityType.LESSON)
@@ -187,7 +180,7 @@ public class StudentProgressService {
                 totalXp,
                 level,
                 rank,
-                effectiveStreak,
+                student.getCurrentStreak(),
                 completedLessons,
                 completedQuizzes,
                 overallPct,

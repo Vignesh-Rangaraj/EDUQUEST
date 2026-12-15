@@ -1,0 +1,12 @@
+**
+!pom.xml
+!src/
+!src/main/
+!src/main/java/
+!src/main/java/**
+!src/main/resources/
+!src/main/resources/application.yml
+!src/main/resources/schema-ai.sql
+!src/main/resources/db/
+!src/main/resources/db/**
+
